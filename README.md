@@ -1,4 +1,4 @@
-# ARE Fluides
+# ARE Mise en service (ex ARE Fluides)
 
 Application de suivi des fluides frigorigènes d'Archenergie Renouvelable : mises en service, fiches CERFA 15497*04, rapports d'installation, stock de bouteilles et déclaration annuelle.
 
@@ -39,3 +39,5 @@ L'adresse de l'application est réglée dans `docs/config.js`.
   - **Machines à vérifier dans l'appli** : liste des ajouts et propositions des opérateurs avec Accepter (base mise à jour) ou Refuser, sans passer par le Google Sheets.
   - **Brouillon de mise en service** : la saisie en cours (photos comprises) est gardée sur le téléphone si le réseau coupe ou si l'appli est fermée, et reprise là où on s'était arrêté.
   - **Envoi des documents au client** (option activable / désactivable par l'admin dans Profil › Réglages) : bouton « Envoyer au client » sur la fiche chantier, qui envoie le rapport d'installation et le CERFA par e-mail depuis tbalde.archenergie@gmail.com (le compte qui déploie l'Apps Script : rien à configurer) ; e-mail client facultatif sur la fiche chantier.
+
+- **L5** : l'appli devient **ARE Mise en service** (ARE-MES). Rôles admin / opérateur interne / sous-traitant (un compte par technicien, rattaché à son entreprise : voit les chantiers de son entreprise, fait la mise en service sans fluide, voit le rapport ; pas de bouteilles, registre ni déclaration). Points de contrôle obligatoires selon le type d'installation (PAC air/eau, clim, gainable, ballon thermodynamique), avec « Non applicable » + motif, mesures (pression au départ en bar, pression statique en Pa), rapport réorganisé par rubrique. Signature seulement quand il y a un CERFA. Photo de la feuille de relevé : même menu Photo / Galerie que les autres photos. Nouvelle adresse prévue : aremes.toumany.com (à basculer une fois le DNS propagé).

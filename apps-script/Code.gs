@@ -32,7 +32,7 @@ function api(req) {
     var priv = {
       logout: function (d) { CacheService.getScriptCache().remove('s_' + req.token); forgetDevice_(d.remember); return true; },
       me: function () { return user; },
-      listChantiers: listChantiers_,
+      listChantiers: function (d) { return listChantiers_(d, user); },
       getChantier: function (d) { return getChantier_(d.id); },
       saveChantier: function (d) { return saveChantier_(d, user); },
       deleteChantier: function (d) { return deleteChantier_(d, user); },
@@ -87,6 +87,7 @@ function api(req) {
       exportDeclaration: function (d) { admin_(user); return d.format === 'xlsx' ? exportDeclarationXlsx_(d) : exportDeclaration_(d); }
     };
     if (!priv[action]) throw new Error('Action inconnue : ' + action);
+    checkSousTraitant_(action, data, user);
     return ok_(priv[action](data));
   } catch (e) {
     return { ok: false, error: e && e.message ? e.message : String(e) };
@@ -217,13 +218,18 @@ function hasPassword_(email) {
 function operatorPublic_(o) {
   return {
     id: o['ID'], prenom: o['Prénom'] || '', nom: o['Nom'] || '', email: o['E-mail (identifiant)'] || '', email2: o['E-mail secondaire'] || '',
-    role: String(o['Rôle'] || '').toLowerCase() === 'admin' ? 'admin' : 'operateur',
+    role: roleOf_(o['Rôle']), entreprise: String(o['Entreprise'] || '').trim(),
     attestation: o['N° attestation d’aptitude'] ? String(o['N° attestation d’aptitude']) : '',
     attestationChargee: !!String(o['Attestation (fichier)'] || '').trim() || (/^oui/i.test(String(o['Attestation chargée'] || '')) && !/recharger/i.test(String(o['Attestation chargée'] || ''))),
     attestationDate: (String(o['Attestation chargée'] || '').match(/(\d{2}\/\d{2}\/\d{4})/) || [])[1] || '',
     actif: String(o['Actif'] === undefined ? 'oui' : (o['Actif'] || 'oui')).toLowerCase() !== 'non'
   };
 }
+
+/** Rôles : admin, opérateur interne (ancien « opérateur »), sous-traitant. */
+var ROLES = { admin: 'Admin', operateur: 'Opérateur interne', soustraitant: 'Sous-traitant' };
+function roleOf_(v) { var s = String(v || '').toLowerCase(); return s === 'admin' ? 'admin' : /sous/.test(s) ? 'soustraitant' : 'operateur'; }
+function normEnt_(s) { return String(s || '').trim().toLowerCase().replace(/\s+/g, ' '); }
 
 /** Ajoute une colonne à un onglet si elle n'existe pas encore (mise à niveau du tableur). */
 function ensureColumn_(name, header, fill) {
@@ -423,7 +429,10 @@ function listOperateurs_() {
 
 function saveOperateur_(d, user) {
   ensureColumn_(SH.ops, 'E-mail secondaire');
+  ensureColumn_(SH.ops, 'Entreprise');
   var t = readTable_(SH.ops);
+  var role = ROLES[d.role] ? d.role : 'operateur', entreprise = String(d.entreprise || '').trim();
+  if (role === 'soustraitant' && !entreprise) throw new Error('Indique l’entreprise du sous-traitant.');
   var email = String(d.email || '').trim().toLowerCase();
   var email2 = String(d.email2 || '').trim().toLowerCase();
   if (!email || email.indexOf('@') < 1) throw new Error('Adresse e-mail invalide.');
@@ -442,7 +451,8 @@ function saveOperateur_(d, user) {
   if (d.password && String(d.password).length < 8) throw new Error('Le mot de passe doit faire au moins 8 caractères.');
   var rec = {
     'Prénom': d.prenom || '', 'Nom': d.nom || '', 'E-mail (identifiant)': email, 'E-mail secondaire': email2,
-    'Rôle': d.role === 'admin' ? 'admin' : 'opérateur', 'N° attestation d’aptitude': d.attestation || ''
+    'Rôle': role === 'admin' ? 'admin' : role === 'soustraitant' ? 'sous-traitant' : 'opérateur interne', 'Entreprise': role === 'soustraitant' ? entreprise : '',
+    'N° attestation d’aptitude': d.attestation || ''
   };
   if (!row) rec['ID'] = nextId_(t.rows, 'OP', 'ID');
   writeRow_(t, rec, row ? row._row : null);
@@ -500,9 +510,33 @@ function opNames_() {
   return OP_NAMES_;
 }
 
-function listChantiers_() {
+function listChantiers_(d, user) {
   var gwps = gwpMap_();
-  return readTable_(SH.chantiers).rows.map(function (r) { return chantierFromRow_(r, gwps); }).reverse();
+  var l = readTable_(SH.chantiers).rows.map(function (r) { return chantierFromRow_(r, gwps); }).reverse();
+  return user && user.role === 'soustraitant' ? l.filter(function (c) { return chantierVisible_(c, user); }) : l;
+}
+
+/** Entreprise de chaque compte (sous-traitants). */
+function opEntreprises_() {
+  var m = {};
+  try { readTable_(SH.ops).rows.forEach(function (o) { if (roleOf_(o['Rôle']) === 'soustraitant') m[o['ID']] = String(o['Entreprise'] || '').trim(); }); } catch (e) {}
+  return m;
+}
+/** Un sous-traitant voit les chantiers dont le responsable est un technicien de son entreprise. */
+function chantierVisible_(c, user) {
+  if (!user || user.role !== 'soustraitant') return true;
+  var ent = normEnt_(user.entreprise);
+  return !!ent && (c.responsable === user.id || normEnt_(opEntreprises_()[c.responsable]) === ent);
+}
+/** Actions ouvertes aux sous-traitants (mise en service sans fluide, rapport, profil). */
+var SOUS_TRAITANT_ACTIONS = ['logout', 'me', 'listChantiers', 'getChantier', 'listFluides', 'listMachines', 'mesContext', 'uploadPhoto', 'readPlate',
+  'saveManip', 'buildReport', 'updateReport', 'updateMes', 'changePassword', 'profileSummary', 'updateProfile'];
+function checkSousTraitant_(action, data, user) {
+  if (user.role !== 'soustraitant') return;
+  if (SOUS_TRAITANT_ACTIONS.indexOf(action) < 0) throw new Error('Cette fonction n’est pas ouverte aux sous-traitants.');
+  var id = data.chantierId || (action === 'getChantier' ? data.id : '');
+  if (id && !chantierVisible_(getChantier_(id), user)) throw new Error('Ce chantier n’est pas attribué à ton entreprise.');
+  if (action === 'saveManip' && data.op !== 'mes') throw new Error('Les sous-traitants gèrent leurs propres fluides : pas de manipulation de fluide dans l’appli.');
 }
 
 function getChantier_(id) {
@@ -844,7 +878,8 @@ function testerCleClaude() {
 
 var MES = {
   sheet: 'Mises en service',
-  headers: ['ID', 'ID chantier', 'Date', 'Opérateur ID', 'Opérateur', 'N° série UE', 'N° série UI', 'Photos', 'Rapport (lien)', 'Rapport (ID)', 'Signature (ID)', 'Créée le', 'Modifiée le', 'Commentaire rapport'],
+  headers: ['ID', 'ID chantier', 'Date', 'Opérateur ID', 'Opérateur', 'N° série UE', 'N° série UI', 'Photos', 'Rapport (lien)', 'Rapport (ID)', 'Signature (ID)', 'Créée le', 'Modifiée le', 'Commentaire rapport',
+    'Entreprise', 'Mesures', 'Non applicable'],
   mouvExtra: ['ID chantier', 'ID MES', 'Opérateur ID', 'CERFA (lien)', 'CERFA (ID)', 'Données'],
   trashMes: '_MES supprimées', trashMouv: '_Mouvements supprimés',
   ops: {
@@ -853,9 +888,48 @@ var MES = {
     ajout: 'Ajout de charge',
     recup: 'Récupération de charge'
   },
-  photoSlots: ['Plaque signalétique UE', 'Plaque signalétique UI', 'Étiquette fluide posée', 'Unité extérieure posée', 'Unité intérieure posée', 'Autre'],
+  photoSlots: ['Plaque signalétique UE', 'Plaque signalétique UI', 'Étiquette fluide posée', 'Unité extérieure posée', 'Unité intérieure posée', 'Autre',
+    'Disjoncteur étiqueté', 'Débit de la machine', 'Chaufferie', 'Manomètre (pression au départ)', 'Sonde extérieure', 'Gainable et gaines (combles)', 'Ballon posé', 'Mitigeur'],
   photoRequired: ['Plaque signalétique UE', 'Plaque signalétique UI', 'Étiquette fluide posée']
 };
+
+/** Éléments obligatoires de la mise en service, par famille d'installation (onglet « Éléments obligatoires » de la recette).
+ *  Une photo (slot) et/ou une mesure ; « Étiquette fluide posée » n'est demandée que s'il y a une manipulation de fluide. */
+var CHECK = {
+  items: {
+    plaqueUE: { slot: 'Plaque signalétique UE' }, plaqueUI: { slot: 'Plaque signalétique UI' },
+    ue: { slot: 'Unité extérieure posée' }, ui: { slot: 'Unité intérieure posée', hint: 'Une photo par unité intérieure.' },
+    disj: { slot: 'Disjoncteur étiqueté', hint: 'Tableau électrique : le disjoncteur dédié doit être étiqueté (nommé PAC, clim…) et l’étiquette lisible sur la photo.' },
+    debit: { slot: 'Débit de la machine', hint: 'Affichage du débit sur la régulation.' },
+    chaufferie: { slot: 'Chaufferie' },
+    mano: { slot: 'Manomètre (pression au départ)', mesure: { key: 'pression', label: 'Pression de l’installation au départ', unit: 'bar' } },
+    sonde: { slot: 'Sonde extérieure' },
+    gaines: { slot: 'Gainable et gaines (combles)', hint: 'Photo générale du gainable et des gaines dans les combles.' },
+    pstat: { mesure: { key: 'pressionStatique', label: 'Pression statique paramétrée', unit: 'Pa' } },
+    ballon: { slot: 'Ballon posé' }, mitigeur: { slot: 'Mitigeur' }
+  },
+  familles: {
+    pac: { label: 'PAC air/eau', items: ['plaqueUE', 'plaqueUI', 'ue', 'debit', 'chaufferie', 'mano', 'sonde', 'disj'] },
+    clim: { label: 'Clim', items: ['plaqueUE', 'plaqueUI', 'ue', 'ui', 'disj'] },
+    gainable: { label: 'Gainable', items: ['plaqueUE', 'plaqueUI', 'ue', 'gaines', 'pstat', 'disj'] },
+    ballon: { label: 'Ballon thermodynamique', items: ['plaqueUE', 'plaqueUI', 'ballon', 'mitigeur', 'disj'] }
+  }
+};
+function famille_(type) {
+  var t = String(type || '');
+  if (/ballon/i.test(t)) return 'ballon';
+  if (/gainable/i.test(t)) return 'gainable';
+  if (/PAC\s*AE\b|air\s*[\/-]?\s*eau/i.test(t)) return 'pac';
+  return 'clim';
+}
+/** Liste ordonnée des contrôles d'un chantier : [{ key, slot, mesure, hint, req }] */
+function checklist_(c) {
+  var f = CHECK.familles[famille_(c.type)];
+  var l = f.items.map(function (k) { var it = CHECK.items[k]; return { key: k, slot: it.slot || '', mesure: it.mesure || null, hint: it.hint || '', req: true }; });
+  l.push({ key: 'etiquette', slot: 'Étiquette fluide posée', mesure: null, hint: '', req: 'fluide' });
+  l.push({ key: 'autre', slot: 'Autre', mesure: null, hint: '', req: false });
+  return l;
+}
 
 /** Crée un onglet s'il manque, sinon ajoute les colonnes qui manquent. */
 function ensureSheet_(name, headers, hidden) {
@@ -894,6 +968,7 @@ function today_() { return Utilities.formatDate(new Date(), Session.getScriptTim
  *  Sur le chantier d'un autre, un opérateur peut consulter, ajouter des manipulations et compléter les n° de série absents. */
 function canEditMes_(c, mesRow, user) {
   if (user.role === 'admin') return true;
+  if (user.role === 'soustraitant') return chantierVisible_(c, user);   // tous les techniciens de l'entreprise
   return !!(c && c.responsable && c.responsable === user.id);
 }
 var DROITS_MSG = 'Seul le responsable du chantier ou un administrateur peut faire cette modification.';
@@ -1002,7 +1077,10 @@ function mesContext_(d, user) {
     pompe: (outils.filter(function (o) { return /pompe/i.test(o.type); })[0] || null),
     bouteilles: bouteilles_(), distributeurs: distributeurs_(),
     mes: mesPublic_(row, c, user), operateur: { nom: (user.prenom + ' ' + user.nom).trim(), attestation: user.attestation },
-    ops: MES.ops, photoSlots: MES.photoSlots, photoRequired: MES.photoRequired
+    ops: MES.ops, famille: famille_(c.type), familleLabel: CHECK.familles[famille_(c.type)].label, checklist: checklist_(c),
+    photoSlots: checklist_(c).filter(function (x) { return x.slot; }).map(function (x) { return x.slot; }),
+    photoRequired: checklist_(c).filter(function (x) { return x.slot && x.req === true; }).map(function (x) { return x.slot; }),
+    sousTraitant: user.role === 'soustraitant'
   };
 }
 
@@ -1200,7 +1278,10 @@ function saveManip_(d, user) {
     if (!row) {
       var rec = { 'ID': nextId_(mt.rows.concat(ss_().getSheetByName(MES.trashMes) ? readTable_(MES.trashMes).rows : []), 'M', 'ID'), 'ID chantier': c.id, 'Date': date,
         'Opérateur ID': user.id, 'Opérateur': opNom, 'N° série UE': d.serieUE || '', 'N° série UI': d.serieUI || '', 'Photos': '[]', 'Créée le': now,
-        'Commentaire rapport': String(d.observations || '').trim().slice(0, 3000) };   // commentaire de l'étape Commentaire, repris dans le rapport
+        'Commentaire rapport': String(d.observations || '').trim().slice(0, 3000),   // commentaire de l'étape Commentaire, repris dans le rapport
+        'Entreprise': user.role === 'soustraitant' ? user.entreprise : '' };
+      var ctl = controle_(d.controle, c);
+      rec['Mesures'] = JSON.stringify(ctl.mesures); rec['Non applicable'] = JSON.stringify(ctl.na);
       writeRow_(mt, rec, null);
       mt = readTable_(MES.sheet);
       row = mt.rows.filter(function (r) { return String(r['ID chantier']) === c.id; })[0];
@@ -1318,6 +1399,15 @@ function cerfaData_(d, user) {
   return { cerfa: m.cerfa, fields: cerfaFields_(m), signature: sig, fileName: cerfaFileName_(m) };
 }
 
+/** Mesures et éléments « non applicable » envoyés par l'écran de mise en service (nettoyés). */
+function controle_(x, c) {
+  x = x || {};
+  var mesures = {}, na = {}, keys = checklist_(c).map(function (i) { return i.key; });
+  checklist_(c).forEach(function (i) { if (i.mesure) { var v = String((x.mesures || {})[i.mesure.key] || '').trim(); if (v) { if (!isFinite(num_(v))) throw new Error('Valeur numérique attendue : ' + i.mesure.label + '.'); mesures[i.mesure.key] = v.replace('.', ','); } } });
+  Object.keys(x.na || {}).forEach(function (k) { var m = String(x.na[k] || '').trim(); if (keys.indexOf(k) >= 0 && m) na[k] = m.slice(0, 300); });
+  return { mesures: mesures, na: na };
+}
+
 /* ---------- Rapport d'installation (HTML converti en PDF par Google) */
 
 function buildReport_(d, user) {
@@ -1338,23 +1428,41 @@ function buildReport_(d, user) {
     'td{padding:4px 6px;border-bottom:1px solid #E6EAE6;font-weight:bold}.ph{display:inline-block;width:46%;margin:0 2% 12px 0;vertical-align:top}' +
     '.ph img{width:100%;border:1px solid #C9D2CC}.ph div{font-size:10px;color:#4A5A51;margin-top:2px}.head{border-bottom:3px solid #1F6B45;padding-bottom:8px;margin-bottom:6px}</style></head><body>' +
     '<div class="head"><h1>Rapport d’installation</h1><div>' + e(p['Raison sociale'] || 'Archenergie Renouvelable') + ' · ' + e(p['Adresse'] || '') + '</div></div>' +
-    '<h2>Chantier</h2><table>' + rowsHtml([['Client', c.client], ['Adresse', [c.adresse, [c.cp, c.ville].filter(Boolean).join(' ')].filter(Boolean).join(', ')], ['N° projet', c.projet], ['Date de mise en service', row['Date']], ['Opérateur', row['Opérateur']]]) + '</table>' +
+    '<h2>Chantier</h2><table>' + rowsHtml([['Client', c.client], ['Adresse', [c.adresse, [c.cp, c.ville].filter(Boolean).join(' ')].filter(Boolean).join(', ')], ['N° projet', c.projet], ['Date de mise en service', row['Date']],
+      ['Technicien', row['Opérateur']], ['Entreprise', row['Entreprise'] || '']]) + '</table>' +
     '<h2>Installation</h2><table>' + rowsHtml([['Type d’installation', c.type], ['Unité extérieure', [c.marque, c.modele].filter(Boolean).join(' ')], ['N° de série UE', row['N° série UE'] || c.serieUE], ['N° de série UI', row['N° série UI'] || c.serieUI],
-      ['Fluide', c.fluide + (c.gwp ? ' (GWP ' + c.gwp + ')' : '')], ['Charge usine', c.chargeUsine ? c.chargeUsine + ' kg' : ''], ['Liaisons frigorifiques', c.longueur ? c.longueur + ' m' + (c.precharge ? ' · précharge ' + c.precharge + ' m' : '') + (c.gpm ? ' · ' + c.gpm + ' g/m' : '') : '']]) + '</table>' +
-    '<h2>Opérations réalisées</h2><table>' + (manips.length ? manips.map(function (r) {
+      ['Fluide', c.fluide ? c.fluide + (c.gwp ? ' (GWP ' + c.gwp + ')' : '') : ''], ['Charge usine', c.chargeUsine ? c.chargeUsine + ' kg' : ''], ['Liaisons frigorifiques', c.longueur ? c.longueur + ' m' + (c.precharge ? ' · précharge ' + c.precharge + ' m' : '') + (c.gpm ? ' · ' + c.gpm + ' g/m' : '') : '']]) + '</table>';
+  // Points de contrôle de la famille d'installation
+  var mesures = {}, na = {};
+  try { mesures = JSON.parse(row['Mesures'] || '{}'); } catch (x) { mesures = {}; }
+  try { na = JSON.parse(row['Non applicable'] || '{}'); } catch (x) { na = {}; }
+  var list = checklist_(c).filter(function (i) { return i.key !== 'autre' && (i.key !== 'etiquette' || manips.length); });
+  var nPh = function (slot) { return photos.filter(function (ph) { return ph.slot === slot; }).length; };
+  html += '<h2>Points de contrôle · ' + e(CHECK.familles[famille_(c.type)].label) + '</h2><table>' + list.map(function (i) {
+    var label = i.mesure ? i.mesure.label : i.slot, v = [];
+    if (i.mesure && mesures[i.mesure.key]) v.push(mesures[i.mesure.key] + ' ' + i.mesure.unit);
+    if (i.slot && nPh(i.slot)) v.push(nPh(i.slot) > 1 ? nPh(i.slot) + ' photos' : 'photo jointe');
+    if (na[i.key]) v.push('Non applicable : ' + na[i.key]);
+    if (i.mesure && i.slot) label = i.slot.replace(/ \(.*\)$/, '') + ' · ' + i.mesure.label;
+    return '<tr><th>' + e(label) + '</th><td' + (v.length ? '' : ' style="color:#B4532A"') + '>' + e(v.join(' · ') || 'Non renseigné') + '</td></tr>';
+  }).join('') + '</table>';
+  html += '<h2>Manipulations de fluide</h2><table>' + (manips.length ? manips.map(function (r) {
       return '<tr><th>' + e(r['Date']) + ' · ' + e(r['Opération']) + '</th><td>' + e(r['Observations']) + (r['N° CERFA'] ? '<br><span style="font-weight:normal">CERFA ' + e(r['N° CERFA']) + '</span>' : '') + '</td></tr>';
-    }).join('') : '<tr><th>' + e(row['Date']) + '</th><td>Démarrage sans manipulation de fluide.</td></tr>') + '</table>';
+    }).join('') : '<tr><th>' + e(row['Date']) + '</th><td>' + (row['Entreprise'] ? 'Fluide géré par l’entreprise ' + e(row['Entreprise']) + '.' : 'Démarrage sans manipulation de fluide.') + '</td></tr>') + '</table>';
   if (String(row['Commentaire rapport'] || '').trim()) html += '<h2>Commentaires</h2><p style="white-space:pre-wrap">' + e(row['Commentaire rapport']) + '</p>';
   if (photos.length) {
+    // Photos rangées dans l'ordre des points de contrôle, puis les autres
+    var order = checklist_(c).map(function (i) { return i.slot; }).filter(Boolean);
+    var sorted = photos.slice().sort(function (a, b) { var ia = order.indexOf(a.slot), ib = order.indexOf(b.slot); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib); });
     html += '<h2>Photos</h2>';
-    photos.slice(0, 12).forEach(function (ph) {
+    sorted.slice(0, 24).forEach(function (ph) {
       try {
         var b = DriveApp.getFileById(ph.id).getBlob();
         html += '<div class="ph"><img src="data:image/jpeg;base64,' + Utilities.base64Encode(b.getBytes()) + '"><div>' + e(ph.slot) + '</div></div>';
       } catch (x) { /* photo supprimée */ }
     });
   }
-  html += '<p style="margin-top:20px;color:#4A5A51">Document établi le ' + Utilities.formatDate(new Date(), tz, 'dd/MM/yyyy') + ' par l’application ARE Fluides.</p></body></html>';
+  html += '<p style="margin-top:20px;color:#4A5A51">Document établi le ' + Utilities.formatDate(new Date(), tz, 'dd/MM/yyyy') + ' par l’application ARE Mise en service.</p></body></html>';
   var name = aammjj_(String(row['Date'])) + ' Rapport installation ' + String(c.client || '').replace(/[\\\/:*?"<>|]/g, ' ').trim() + '.pdf';
   var blob = HtmlService.createHtmlOutput(html).getAs('application/pdf').setName(name);
   trashFile_(String(row['Rapport (ID)'] || ''));
@@ -1769,6 +1877,7 @@ function profileSummary_(user) {
   var det = listDetecteurs_();
   var out = { annee: new Date().getFullYear() - 1, detecteursAFaire: det.filter(function (x) { return !x.ok; }).length,
     bouteillesSansTare: boutTable_().rows.filter(function (r) { return String(r['Réf bouteille'] || '').trim() && !/rendu/i.test(String(r['Statut'] || '')) && !isFinite(num_(r['Poids à vide (kg)'])); }).length };
+  if (user.role === 'soustraitant') { out.bouteillesSansTare = 0; out.alertes = []; out.envoiClient = false; try { out.interventions = mesInterventions_(user, 5); } catch (e) { out.interventions = []; } return out; }
   try { out.alertes = alertes_().map(function (x) { return { kind: x.kind, text: x.text, grave: !!x.grave }; }); } catch (e) { out.alertes = []; }
   out.envoiClient = paramOn_('Envoi des documents au client');
   try { out.interventions = mesInterventions_(user, 5); } catch (e) { out.interventions = []; }
@@ -1782,15 +1891,24 @@ function profileSummary_(user) {
 
 /** Dernières interventions de l'utilisateur (mises en service, ajouts, récupérations, CERFA papier…), les plus récentes d'abord. */
 function mesInterventions_(user, n) {
-  if (!ss_().getSheetByName(SH.mouv)) return [];
-  var rows = readTable_(SH.mouv).rows.filter(function (r) { return String(r['Opérateur ID'] || '') === String(user.id) && String(r['ID chantier'] || ''); });
-  rows.sort(function (a, b) { var da = parseFr_(a['Date']), db = parseFr_(b['Date']); return ((db ? db.getTime() : 0) - (da ? da.getTime() : 0)) || (b._row - a._row); });
-  return rows.slice(0, n).map(function (r) {
+  var out = [];
+  var mvRows = ss_().getSheetByName(SH.mouv) ? readTable_(SH.mouv).rows : [];
+  var mesAvecManip = {};
+  mvRows.forEach(function (r) { if (r['ID MES']) mesAvecManip[String(r['ID MES'])] = true; });
+  mvRows.filter(function (r) { return String(r['Opérateur ID'] || '') === String(user.id) && String(r['ID chantier'] || ''); }).forEach(function (r) {
     var m = manipPublic_(r), data = {}; try { data = JSON.parse(r['Données'] || '{}'); } catch (e) { data = {}; }
-    m.chantierId = String(r['ID chantier']);
+    m.chantierId = String(r['ID chantier']); m._d = parseFr_(r['Date']); m._r = r._row;
     if ((data.nature || []).indexOf('mes') >= 0) m.label = 'Mise en service';
-    return m;
+    out.push(m);
   });
+  // Mises en service sans manipulation de fluide (démarrage seul, sous-traitants)
+  if (ss_().getSheetByName(MES.sheet)) readTable_(MES.sheet).rows.forEach(function (r) {
+    if (String(r['Opérateur ID'] || '') !== String(user.id) || mesAvecManip[String(r['ID'])]) return;
+    out.push({ cerfa: '', op: 'mes', label: 'Mise en service', date: String(r['Date'] || ''), bouteille: '', quantite: '', chargeTotale: '', lien: '', operateur: String(r['Opérateur'] || ''), papier: false,
+      chantierId: String(r['ID chantier']), _d: parseFr_(r['Date']), _r: 100000 + r._row });
+  });
+  out.sort(function (a, b) { return ((b._d ? b._d.getTime() : 0) - (a._d ? a._d.getTime() : 0)) || (b._r - a._r); });
+  return out.slice(0, n).map(function (m) { delete m._d; delete m._r; return m; });
 }
 
 /* ---------- Déclaration annuelle (mêmes rubriques et même ordre que le site SOCOTEC) */

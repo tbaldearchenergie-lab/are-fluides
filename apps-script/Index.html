@@ -4,7 +4,7 @@
 <base target="_top">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>ARE Fluides</title>
+<title>ARE Mise en service</title>
 <style>
   :root{--ink:#1B2448;--muted:#4E5670;--green:#2C3A6F;--green-dark:#1F2A55;--mint:#EEF5D3;--olive:#3F4D0F;--lime:#B9D246;--navy:#2C3A6F;--navy-tint:#E6E9F4;--bg:#F3F4F8;--line:#E5E7EF;--field:#C8CCDA;--warn:#A3330D;--warn-bg:#FFE6DA;--white:#FFFFFF}
   *{box-sizing:border-box}
@@ -184,6 +184,9 @@ function chantierItem(c) {
 function esc(s) { return String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function initials(u) { return ((u.prenom || '?').charAt(0) + (u.nom || '').charAt(0)).toUpperCase(); }
 function isAdmin() { return S.user && S.user.role === 'admin'; }
+function isST() { return !!(S.user && S.user.role === 'soustraitant'); }
+var ROLE_LABEL = { admin: 'Administrateur', operateur: 'Opérateur interne', soustraitant: 'Sous-traitant' };
+function roleLabel(u) { return (ROLE_LABEL[u.role] || 'Opérateur interne') + (u.role === 'soustraitant' && u.entreprise ? ' · ' + u.entreprise : ''); }
 function go(screen, keepStack) { if (!keepStack) S.stack.push(S.screen); S.screen = screen; S.msg = null; render(); window.scrollTo(0, 0); }
 function home() { S.stack = []; S.screen = 'home'; S.msg = null; loadChantiers(); loadSummary(); }
 function loadSummary() { if (!S.user) return; call('profileSummary').then(function (x) { S.summary = x; if (S.screen === 'home' || S.screen === 'profile') render(); }).catch(function () {}); }
@@ -420,7 +423,7 @@ var A = {
   pickSugg: function (mod) { var m = findMachine(mod); if (m) applyMachine(S.form, m); render(); },
   pickSimilar: function (mod) { var m = findMachine(mod); if (m) applyMachine(S.form, m); S.msg = { text: 'Modèle ' + mod + ' choisi : ses données ont été reprises de la base.' }; render(); },
   machAct: function (v) { var f = S.form, chk = machineCheck(f); f._machAction = v; f._machKey = chk ? chk.kind + '|' + normModele(f.modele) : ''; refreshMachBox(); },
-  pickReleve: function () { var i = document.getElementById('releveInput'); if (i) i.click(); },
+  pickReleve: function () { A.photoMenu('releve|'); },   // même menu que pour les autres photos (Prendre une photo / Galerie)
   pagePrev: function () { if (S.page > 0) { S.page--; render(); window.scrollTo(0, 0); } },
   pageNext: function () { S.page++; render(); window.scrollTo(0, 0); },
   newChantier: function () { S.form = emptyForm(); if (isAdmin()) S.form.responsable = S.user.id; loadOpsList(); go('chantierForm'); },
@@ -456,8 +459,8 @@ var A = {
     run(call('changePassword', { oldPassword: S.pwd.oldPassword, newPassword: S.pwd.newPassword, remember: load('are_remember') }), 'Mot de passe modifié. Tes autres appareils ont été déconnectés.').then(function () { S.pwd = { oldPassword: '', newPassword: '', confirm: '' }; S.showPw = {}; render(); });
   },
   goAdmin: function () { S.opsList = null; go('admin'); run(call('listOperateurs')).then(function (l) { S.ops = l; render(); }); },
-  newOp: function () { S.confirmDelete = false; S.opForm = { id: '', prenom: '', nom: '', email: '', email2: '', role: 'operateur', attestation: '', password: genPassword(), actif: true }; go('opForm'); },
-  editOp: function (id) { var o = S.ops.filter(function (x) { return x.id === id; })[0]; S.confirmDelete = false; S.opForm = { id: o.id, prenom: o.prenom, nom: o.nom, email: o.email, email2: o.email2 || '', role: o.role, attestation: o.attestation, password: '', actif: o.actif, appareils: o.appareils, derniereUtilisation: o.derniereUtilisation, attestationChargee: o.attestationChargee, attestationDate: o.attestationDate }; go('opForm'); },
+  newOp: function () { S.confirmDelete = false; S.opForm = { id: '', prenom: '', nom: '', email: '', email2: '', role: 'operateur', entreprise: '', attestation: '', password: genPassword(), actif: true }; go('opForm'); },
+  editOp: function (id) { var o = S.ops.filter(function (x) { return x.id === id; })[0]; S.confirmDelete = false; S.opForm = { id: o.id, prenom: o.prenom, nom: o.nom, email: o.email, email2: o.email2 || '', role: o.role, entreprise: o.entreprise || '', attestation: o.attestation, password: '', actif: o.actif, appareils: o.appareils, derniereUtilisation: o.derniereUtilisation, attestationChargee: o.attestationChargee, attestationDate: o.attestationDate }; go('opForm'); },
   toggleActif: function () {
     var f = S.opForm, on = !f.actif;
     run(call('setOperateurActif', { id: f.id, actif: on }), on ? 'Compte réactivé.' : 'Compte désactivé : il ne peut plus se connecter.').then(function (l) { S.ops = l; f.actif = on; render(); });
@@ -511,7 +514,7 @@ function field(label, path, opt) {
   opt = opt || {};
   var v = getPath(path), pw = opt.type === 'password', shown = pw && S.showPw[path];
   var input = '<input type="' + (pw ? (shown ? 'text' : 'password') : (opt.type || 'text')) + '"' + (opt.mode ? ' inputmode="' + opt.mode + '"' : '') +
-    (opt.auto ? ' autocomplete="' + opt.auto + '"' : '') + (opt.enter ? ' enterkeyhint="' + opt.enter + '"' : '') + (pw ? ' autocapitalize="off" spellcheck="false"' : '') + ' data-bind="' + path + '" value="' + esc(v) + '" placeholder="' + esc(opt.ph || '') + '">';
+    (opt.auto ? ' autocomplete="' + opt.auto + '"' : '') + (opt.enter ? ' enterkeyhint="' + opt.enter + '"' : '') + (opt.list ? ' list="' + opt.list + '"' : '') + (pw ? ' autocapitalize="off" spellcheck="false"' : '') + ' data-bind="' + path + '" value="' + esc(v) + '" placeholder="' + esc(opt.ph || '') + '">';
   if (pw && !opt.noEye) input = '<span class="pw">' + input + '<button type="button" class="eye" data-act="togglePw" data-arg="' + path + '" aria-label="' + (shown ? 'Masquer' : 'Afficher') + ' le mot de passe">' + (shown ? ICON.eyeOff : ICON.eye) + '</button></span>';
   return '<label>' + esc(label) + input + '</label>';
 }
@@ -531,7 +534,7 @@ var V = {
   setup: function () {
     var f = S.form;
     return '<div class="center card loginlogo" style="background:transparent;padding:32px 0 0"><div class="logo">' + LOGO + '</div>' +
-      '<div style="font-size:24px;font-weight:700">Fluides ARE</div><div class="note">Première connexion : crée ton compte administrateur.</div></div>' + msgBox() +
+      '<div style="font-size:24px;font-weight:700">ARE Mise en service</div><div class="note">Première connexion : crée ton compte administrateur.</div></div>' + msgBox() +
       '<div class="card">' + field('Prénom', 'form.prenom') + field('Nom', 'form.nom') +
       field('Adresse Gmail propriétaire de l’appli', 'form.email', { type: 'email', auto: 'username' }) +
       field('Mot de passe (8 caractères minimum)', 'form.password', { type: 'password', auto: 'new-password' }) +
@@ -542,7 +545,7 @@ var V = {
 
   login: function () {
     return '<div class="center card loginlogo" style="background:transparent;padding:48px 0 0"><div class="logo">' + LOGO + '</div>' +
-      '<div style="font-size:24px;font-weight:700">Fluides ARE</div><div class="note">Mises en service, CERFA et suivi des bouteilles</div></div>' + msgBox() +
+      '<div style="font-size:24px;font-weight:700">ARE Mise en service</div><div class="note">Mises en service, suivi des installations et des fluides</div></div>' + msgBox() +
       '<div class="card">' + field('Adresse e-mail', 'form.email', { type: 'email', auto: 'username' }) +
       field('Mot de passe', 'form.password', { type: 'password', auto: 'current-password', enter: 'go' }) +
       '<label style="flex-direction:row;align-items:center;gap:10px;font-size:15px;color:var(--ink);min-height:44px;cursor:pointer">' +
@@ -554,7 +557,7 @@ var V = {
 
   home: function () {
     var u = S.user, sm = S.summary || {};
-    var mine = S.chantiers.filter(function (c) { return c.responsable === u.id && !c.misEnService; });
+    var mine = S.chantiers.filter(function (c) { return (isST() || c.responsable === u.id) && !c.misEnService; });   // sous-traitant : chantiers de son entreprise
     mine.sort(function (a, b) { return String(b.id).localeCompare(String(a.id), 'fr', { numeric: true }); });
     var h = '<div style="font-size:22px;font-weight:700">Bonjour ' + esc(u.prenom) + '</div>' + msgBox() + attBanner();
     (sm.alertes || []).forEach(function (a) {
@@ -563,9 +566,9 @@ var V = {
     });
     if (sm.machinesAVerifier) h += '<button class="msg info" data-act="goMachinesVerif" style="border:0;text-align:left;width:100%;cursor:pointer">' + sm.machinesAVerifier + ' machine' + (sm.machinesAVerifier > 1 ? 's' : '') + ' à vérifier (ajouts et propositions des opérateurs) →</button>';
     if (sm.bouteillesSansTare && isAdmin()) h += '<button class="msg info" data-act="goBottles" style="border:0;text-align:left;width:100%;cursor:pointer">' + sm.bouteillesSansTare + ' bouteille' + (sm.bouteillesSansTare > 1 ? 's' : '') + ' sans poids à vide : les pesées ne peuvent pas être calculées →</button>';
-    h += '<button class="btn lime" style="min-height:60px;font-size:17px" data-act="newChantier">' + ICON.plus + 'Nouveau chantier</button>' +
+    if (!isST()) h += '<button class="btn lime" style="min-height:60px;font-size:17px" data-act="newChantier">' + ICON.plus + 'Nouveau chantier</button>' +
       '<button class="btn out" data-act="goCerfa">' + ICON.doc + 'Saisir un CERFA papier</button>';
-    h += '<div class="sec">Mes chantiers à mettre en service' + (S.loaded ? ' (' + mine.length + ')' : '') + '</div>';
+    h += '<div class="sec">' + (isST() ? 'Chantiers à mettre en service' : 'Mes chantiers à mettre en service') + (S.loaded ? ' (' + mine.length + ')' : '') + '</div>';
     if (!S.loaded) h += '<div class="spin" aria-label="Chargement"></div>';
     else if (!mine.length) h += '<div class="card center"><b>Tout est à jour</b><div class="note">Tous les chantiers dont tu es responsable sont mis en service.</div></div>';
     else h += '<div style="display:flex;flex-direction:column;gap:10px">' + mine.map(chantierItem).join('') + '</div>';
@@ -600,10 +603,11 @@ var V = {
     var pages = Math.max(1, Math.ceil(list.length / PAGE));
     if (S.page >= pages) S.page = pages - 1;
     var page = S.page, start = page * PAGE;
-    var h = msgBox() + '<button class="btn lime" style="min-height:60px;font-size:17px" data-act="newChantier">' + ICON.plus + 'Nouveau chantier</button>' +
-      '<button class="btn out" data-act="goCerfa">' + ICON.doc + 'Saisir un CERFA papier</button>';
+    var h = msgBox() + (isST() ? '' : '<button class="btn lime" style="min-height:60px;font-size:17px" data-act="newChantier">' + ICON.plus + 'Nouveau chantier</button>' +
+      '<button class="btn out" data-act="goCerfa">' + ICON.doc + 'Saisir un CERFA papier</button>');
     h += yearStrip(annees, S.chantiers.length, S.annee, 'setAnnee', 'chantier', 'Année des chantiers');
-    h += chips([['0', 'Tous (' + inYear.length + ')'], ['1', 'Mes chantiers (' + mineCount + ')'], ['2', 'Mes chantiers à mettre en service (' + todoCount + ')']], S.mine || '0', 'setMine');
+    if (isST()) S.mine = '';
+    else h += chips([['0', 'Tous (' + inYear.length + ')'], ['1', 'Mes chantiers (' + mineCount + ')'], ['2', 'Mes chantiers à mettre en service (' + todoCount + ')']], S.mine || '0', 'setMine');
     h += '<div class="search">' + ICON.search + '<input type="search" aria-label="Rechercher un chantier" placeholder="Client, ville, n° projet, machine…" data-bind="search" data-live="1" value="' + esc(S.search) + '"></div>';
     if (!S.loaded) h += '<div class="spin" aria-label="Chargement"></div>';
     else if (S.mine && !mineCount) h += '<div class="note center">' + (S.annee ? 'Tu n’as aucun chantier en ' + esc(S.annee) + '.' : 'Tu n’as encore créé aucun chantier. Les chantiers que tu crées apparaîtront ici.') + '</div>';
@@ -647,7 +651,7 @@ var V = {
       : '<button type="button" class="item" data-act="pickReleve" style="flex-direction:row;align-items:center;gap:14px;border:2px solid var(--green)">' +
         '<span style="width:48px;height:48px;border-radius:12px;background:var(--mint);color:var(--green);display:flex;align-items:center;justify-content:center;flex:0 0 auto">' + ICON.camera + '</span>' +
         '<span><b style="font-size:16px">' + (lu ? 'Relire une autre photo' : 'Photographier la feuille de relevé') + '</b><span class="note" style="display:block">Première page, bien à plat et lisible. Photo ou PDF.</span></span></button>' +
-        '<input type="file" id="releveInput" accept="image/*,application/pdf" class="hidden">';
+        '<input type="file" id="releveInput" accept="image/*,application/pdf" class="hidden"><input type="file" id="releveCam" accept="image/*" capture="environment" class="hidden">';
     var luBox = lu ? '<div class="msg ok">Feuille lue : ' + lu.n + ' champ' + (lu.n > 1 ? 's' : '') + ' rempli' + (lu.n > 1 ? 's' : '') + '. Vérifie-les et corrige si besoin avant d’enregistrer.' +
       (lu.illisible.length ? '<br>À vérifier en particulier : ' + esc(lu.illisible.join(', ')) + '.' : '') + '</div>' : '';
     return msgBox() + (f.id ? '' : reader + luBox) + '<div class="sec">Client</div><div class="card">' +
@@ -669,8 +673,8 @@ var V = {
       '<label>Commentaires<textarea rows="3" data-bind="form.commentaires">' + esc(f.commentaires) + '</textarea></label></div>' +
       (isAdmin() ? '<div class="sec">Responsable du chantier</div><div class="card"><label>Responsable<select data-bind="form.responsable">' +
         (S.opsList || [{ id: S.user.id, prenom: S.user.prenom, nom: S.user.nom, actif: true }]).filter(function (o) { return o.actif || o.id === f.responsable; }).map(function (o) {
-          return '<option value="' + esc(o.id) + '"' + (o.id === (f.responsable || S.user.id) ? ' selected' : '') + '>' + esc((o.prenom + ' ' + o.nom).trim() + (o.id === S.user.id ? ' (moi)' : '')) + '</option>';
-        }).join('') + '</select></label><div class="note">Le responsable voit ce chantier dans ses chantiers à mettre en service et a les mêmes droits que s’il l’avait créé. Seul un administrateur peut le changer.</div></div>' : '') +
+          return '<option value="' + esc(o.id) + '"' + (o.id === (f.responsable || S.user.id) ? ' selected' : '') + '>' + esc((o.prenom + ' ' + o.nom).trim() + (o.id === S.user.id ? ' (moi)' : '') + (o.role === 'soustraitant' ? ' · ' + (o.entreprise || 'sous-traitant') : '')) + '</option>';
+        }).join('') + '</select></label><div class="note">Le responsable voit ce chantier dans ses chantiers à mettre en service et a les mêmes droits que s’il l’avait créé. Un sous-traitant : tous les techniciens de son entreprise le voient et peuvent faire la mise en service. Seul un administrateur peut le changer.</div></div>' : '') +
       '<div id="machBox">' + (MACH_HTML = machBox(f)) + '</div>' +
       '<button class="btn" data-act="saveChantier"' + (S.busy ? ' disabled' : '') + '>' + (S.busy ? 'Enregistrement…' : 'Enregistrer le chantier') + '</button>';
   },
@@ -678,7 +682,7 @@ var V = {
   profile: function () {
     var u = S.user;
     var h = msgBox() + '<div class="card" style="flex-direction:row;align-items:center;gap:14px"><span class="avatar on" style="display:flex;align-items:center;justify-content:center">' + esc(initials(u)) + '</span>' +
-      '<span><b style="font-size:18px">' + esc(u.prenom + ' ' + u.nom) + '</b><br><span class="note">' + (u.role === 'admin' ? 'Administrateur' : 'Opérateur fluides') + '</span></span></div>' +
+      '<span><b style="font-size:18px">' + esc(u.prenom + ' ' + u.nom) + '</b><br><span class="note">' + esc(roleLabel(u)) + '</span></span></div>' +
       '<div class="rows"><div class="row"><span>E-mail</span><span>' + esc(u.email) + '</span></div>' + (u.email2 ? '<div class="row"><span>E-mail secondaire</span><span>' + esc(u.email2) + '</span></div>' : '') + '<div class="row"><span>N° d’attestation</span><span>' + esc(u.attestation || '—') + '</span></div></div>';
     if (isAdmin()) h += '<button class="btn dark" data-act="goAdmin">Gestion des comptes</button>';
     h += '<div class="sec">Changer mon mot de passe</div><div class="card">' + field('Mot de passe actuel', 'pwd.oldPassword', { type: 'password', auto: 'current-password', noEye: true }) +
@@ -694,11 +698,11 @@ var V = {
     return msgBox() + shareBox() + '<button class="btn" data-act="newOp">' + ICON.plus + 'Créer un compte</button><div class="sec">Comptes (' + S.ops.length + ')</div>' +
       S.ops.map(function (o) {
         return '<button class="item" data-act="editOp" data-arg="' + esc(o.id) + '"' + (o.actif ? '' : ' style="opacity:.6"') + '><span style="font-size:16px;font-weight:700">' + esc((o.prenom + ' ' + o.nom).trim() || 'Sans nom') + '</span>' +
-          '<span class="note">' + esc(o.email || 'e-mail à renseigner') + (o.email2 ? ' · ' + esc(o.email2) : '') + '</span><span class="chips" style="gap:6px">' + (o.actif ? '' : '<span class="badge warn">Désactivé</span>') + '<span class="badge ' + (o.role === 'admin' ? '' : 'grey') + '">' + (o.role === 'admin' ? 'Admin' : 'Opérateur') + '</span>' +
+          '<span class="note">' + esc(o.email || 'e-mail à renseigner') + (o.email2 ? ' · ' + esc(o.email2) : '') + '</span><span class="chips" style="gap:6px">' + (o.actif ? '' : '<span class="badge warn">Désactivé</span>') + '<span class="badge ' + (o.role === 'admin' ? '' : 'grey') + '">' + esc(o.role === 'admin' ? 'Admin' : roleLabel(o)) + '</span>' +
           '<span class="badge ' + (o.hasPassword ? '' : 'warn') + '">' + (o.hasPassword ? 'Peut se connecter' : 'Mot de passe à définir') + '</span>' +
-          '<span class="badge ' + (o.attestation ? '' : 'warn') + '">' + (o.attestation ? 'Attestation ' + esc(o.attestation) : 'N° d’attestation à renseigner') + '</span>' +
-          '<span class="badge ' + (o.attestationChargee ? '' : 'warn') + '">' + (o.attestationChargee ? 'Fichier chargé' : 'Fichier à charger') + '</span></span></button>';
-      }).join('') + '<div class="note">Les opérateurs ne peuvent pas créer de compte. Tu crées chaque compte avec son e-mail et son mot de passe, puis tu le lui transmets.</div>';
+          (o.role === 'soustraitant' ? '' : '<span class="badge ' + (o.attestation ? '' : 'warn') + '">' + (o.attestation ? 'Attestation ' + esc(o.attestation) : 'N° d’attestation à renseigner') + '</span>' +
+          '<span class="badge ' + (o.attestationChargee ? '' : 'warn') + '">' + (o.attestationChargee ? 'Fichier chargé' : 'Fichier à charger') + '</span>') + '</span></button>';
+      }).join('') + '<div class="note">Tu crées chaque compte avec son e-mail et son mot de passe, puis tu le lui transmets. Sous-traitant : un compte par technicien, rattaché à son entreprise ; il voit les chantiers attribués à son entreprise.</div>';
   },
 
   opForm: function () {
@@ -707,11 +711,14 @@ var V = {
       field('E-mail secondaire (facultatif)', 'opForm.email2', { type: 'email', ph: 'Pour se connecter aussi avec une autre adresse' }) +
       '<label for="pw">' + (f.id ? 'Nouveau mot de passe (laisser vide pour ne pas changer)' : 'Mot de passe') + '</label>' +
       '<div style="display:flex;gap:8px"><input id="pw" type="text" data-bind="opForm.password" value="' + esc(f.password) + '"><button type="button" class="chip" data-act="genPwd">Générer</button></div>' +
-      '<div class="note">Rôle</div>' + chips([['operateur', 'Opérateur'], ['admin', 'Admin']], f.role, 'setRole') + '</div>' +
+      '<div class="note">Rôle</div>' + chips([['operateur', 'Opérateur interne'], ['soustraitant', 'Sous-traitant'], ['admin', 'Admin']], f.role, 'setRole') +
+      (f.role === 'soustraitant' ? field('Entreprise *', 'opForm.entreprise', { ph: 'Nom de l’entreprise sous-traitante', list: 'entList' }) +
+        '<datalist id="entList">' + entreprises().map(function (x) { return '<option value="' + esc(x) + '">'; }).join('') + '</datalist>' +
+        '<div class="note">Il voit tous les chantiers attribués aux techniciens de cette entreprise, fait la mise en service (n° de série, photos, mesures) et voit le rapport. Pas de bouteilles, de registre ni de fluide : l’entreprise gère ses propres fluides.</div>' : '') + '</div>' +
       '<div class="sec">Profil</div><div class="card"><div class="g2">' + field('Prénom', 'opForm.prenom') + field('Nom', 'opForm.nom') + '</div>' +
-      field('N° d’attestation d’aptitude', 'opForm.attestation') +
-      '</div><div class="sec">Attestation d’aptitude</div><div class="card">' + (f.id ? attStatus(f.attestationChargee, f.attestationDate) + attButtons(f.id) +
-        '<div class="note">Photo ou PDF, rangé dans ton Drive (ARE Fluides › Opérateurs), jamais affiché dans l’appli.</div>' : '<div class="note">Tu pourras charger le fichier de l’attestation une fois le compte enregistré. L’opérateur peut aussi le faire depuis son profil.</div>') + '</div>' +
+      (f.role === 'soustraitant' ? '' : field('N° d’attestation d’aptitude', 'opForm.attestation')) + '</div>' +
+      (f.role === 'soustraitant' ? '' : '<div class="sec">Attestation d’aptitude</div><div class="card">' + (f.id ? attStatus(f.attestationChargee, f.attestationDate) + attButtons(f.id) +
+        '<div class="note">Photo ou PDF, rangé dans ton Drive (ARE Fluides › Opérateurs), jamais affiché dans l’appli.</div>' : '<div class="note">Tu pourras charger le fichier de l’attestation une fois le compte enregistré. L’opérateur peut aussi le faire depuis son profil.</div>') + '</div>') +
       '<button class="btn" data-act="saveOp"' + (S.busy ? ' disabled' : '') + '>' + (S.busy ? 'Enregistrement…' : 'Enregistrer le compte') + '</button>' +
       (f.id && f.id !== S.user.id ?
         '<div class="sec" style="margin-top:12px">Gérer ce compte</div>' +
@@ -727,11 +734,12 @@ var V = {
   }
 };
 
+function entreprises() { var l = []; (S.ops || []).forEach(function (o) { if (o.entreprise && l.indexOf(o.entreprise) < 0) l.push(o.entreprise); }); return l.sort(); }
 /** Droits : l'administrateur agit sur tous les chantiers, un opérateur seulement sur ceux qu'il a créés. */
-function ownsChantier(c) { return !!(c && S.user && (S.user.role === 'admin' || c.responsable === S.user.id)); }
+function ownsChantier(c) { return !!(c && S.user && !isST() && (S.user.role === 'admin' || c.responsable === S.user.id)); }
 var APP_ADDRESS = 'https://fluides.toumany.com';
 function shareText(x) {
-  return 'Bonjour' + (x.prenom ? ' ' + x.prenom : '') + ',\n' + (x.nouveau ? 'Ton compte ARE Fluides est créé.' : 'Ton mot de passe ARE Fluides a été changé.') + '\n\n' +
+  return 'Bonjour' + (x.prenom ? ' ' + x.prenom : '') + ',\n' + (x.nouveau ? 'Ton compte ARE Mise en service est créé.' : 'Ton mot de passe ARE Mise en service a été changé.') + '\n\n' +
     'Adresse : ' + APP_ADDRESS + '\nIdentifiant : ' + x.email + '\nMot de passe : ' + x.password + '\n\nTu pourras le changer dans ton profil (avatar en bas à droite).';
 }
 function shareBox() {
@@ -742,7 +750,7 @@ function shareBox() {
     '<button class="btn" data-act="copyShare">Copier les identifiants</button>' +
     '<div class="g3"><a class="btn out" style="text-decoration:none" target="_blank" rel="noopener" href="https://wa.me/?text=' + u + '">WhatsApp</a>' +
     '<a class="btn out" style="text-decoration:none" target="_blank" href="sms:?&body=' + u + '">SMS</a>' +
-    '<a class="btn out" style="text-decoration:none" target="_blank" href="mailto:' + encodeURIComponent(x.email) + '?subject=' + encodeURIComponent('Ton accès ARE Fluides') + '&body=' + u + '">E-mail</a></div>' +
+    '<a class="btn out" style="text-decoration:none" target="_blank" href="mailto:' + encodeURIComponent(x.email) + '?subject=' + encodeURIComponent('Ton accès ARE Mise en service') + '&body=' + u + '">E-mail</a></div>' +
     '<div class="note">Le mot de passe n’est plus visible une fois cet encadré fermé : il est enregistré sous forme chiffrée.</div>' +
     '<button class="btn ghost" data-act="closeShare">C’est transmis, fermer</button></div>';
 }
@@ -760,7 +768,7 @@ var TITLES = { rapport: 'Rapport d’installation', mes: 'Mise en service', mesD
 var PDFLIB_URL = 'https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js';
 var NATURES = [['assemblage', 'Assemblage'], ['mes', 'Mise en service'], ['modif', 'Modification'], ['maintenance', 'Maintenance'],
   ['ctrlPerio', 'Contrôle d’étanchéité périodique'], ['ctrlNonPerio', 'Contrôle d’étanchéité non périodique'], ['demantel', 'Démantèlement'], ['autre', 'Autre']];
-var MES_STEP_LABELS = { equip: 'Équipement', op: 'Opération', fluide: 'Fluide', etanch: 'Étanchéité', comment: 'Commentaire', photos: 'Photos' };
+var MES_STEP_LABELS = { equip: 'Équipement', op: 'Opération', fluide: 'Fluide', etanch: 'Étanchéité', comment: 'Commentaire', photos: 'Photos et mesures' };
 
 function isoToFr(iso) { var m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? m[3] + '/' + m[2] + '/' + m[1] : ''; }
 function frToIso(fr) { var m = String(fr || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); return m ? m[3] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2) : ''; }
@@ -883,7 +891,7 @@ function newMesState(addOnly) {
   var dets = ctx.detecteurs.filter(function (x) { return x.ok; });
   var d = {
     date: todayIso(), serieUE: (mes && mes.serieUE) || c.serieUE || '', serieUI: (mes && mes.serieUI) || c.serieUI || '',
-    op: '', chargeUsine: c.chargeUsine || (ctx.machine && ctx.machine.charge) || '', vide: '', tenue: '',
+    op: isST() ? 'mes' : '', mesures: {}, na: {}, chargeUsine: c.chargeUsine || (ctx.machine && ctx.machine.charge) || '', vide: '', tenue: '',
     nature: ['mes'], natureAutre: '', remontee: '', bouteille: '', poidsAvant: '', poidsApres: '', mode: 'pesee', quantite: '', poidsSeule: '', ecartOk: false, distributeur: ctx.distributeurs.length === 1 ? ctx.distributeurs[0].id : '',
     detecteur: dets.length === 1 ? dets[0].id : '', fuite: 'non', fuites: [{ loc: '', rep: 'realisee' }, { loc: '', rep: 'realisee' }, { loc: '', rep: 'realisee' }], observations: ''
   };
@@ -892,6 +900,7 @@ function newMesState(addOnly) {
 }
 
 function mesSteps() {
+  if (isST()) return ['equip', 'comment', 'photos'];   // sous-traitant : pas de fluide
   var m = S.mes, s = ['equip', 'op'];
   if (m.d.op !== 'mes') s.push('fluide', 'etanch');   // tant que l'opération n'est pas choisie, on montre toutes les étapes
   s.push('comment', 'photos');
@@ -989,10 +998,13 @@ function mesCheckStep(key) {
   }
   if (key === 'photos') {
     if (!m.add) {
-      var miss = S.ctx.photoRequired.filter(function (s) { return !m.photos[s].length; });
-      if (miss.length) return 'Photos obligatoires manquantes : ' + miss.join(', ') + '.';
+      var na = d.na || {}, mes = d.mesures || {};
+      var noMotif = S.ctx.checklist.filter(function (it) { return checkReq(it) && na.hasOwnProperty(it.key) && !String(na[it.key] || '').trim(); });
+      if (noMotif.length) return 'Indique le motif « non applicable » pour : ' + noMotif.map(checkLabel).join(', ') + '.';
+      var miss = S.ctx.checklist.filter(function (it) { return checkReq(it) && !checkDone(it); });
+      if (miss.length) return 'Éléments obligatoires manquants : ' + miss.map(checkLabel).join(', ') + '. Ajoute la photo ou la mesure, ou marque-les « Non applicable » avec un motif.';
     }
-    if (!m.sig) return 'Signe dans le cadre avant de valider.';
+    if (d.op !== 'mes' && !m.sig) return 'Signe dans le cadre avant de valider : ta signature est posée sur le CERFA.';
   }
   return '';
 }
@@ -1044,7 +1056,7 @@ function viewChantierMes(c) {
     if (mes.peutModifier) h += '<button class="btn out" data-act="editReport">Créer le rapport d’installation</button>';
   }
   h += '</div>';
-  h += '<button class="btn" data-act="addManip">Ajouter une manipulation</button>';
+  if (!isST()) h += '<button class="btn" data-act="addManip">Ajouter une manipulation</button>';
   if (mes.peutModifier) {
     var missing = mes.manips.filter(function (x) { return !x.lien && !x.papier; }).length;
     if (missing) h += '<button class="btn out" data-act="remakeDocs">' + ICON.redo + 'Refaire tous les documents (CERFA et rapport)</button>';
@@ -1074,6 +1086,35 @@ function viewChantierMes(c) {
 var PHOTO_HINTS = {
   'Étiquette fluide posée': 'Signalétique obligatoire de l’installation frigorifique : les <b>deux étiquettes</b> doivent être posées et visibles sur la photo :<br>• l’étiquette F-Gaz (charge initiale, <b>charge complémentaire</b>, charge totale et t éq. CO₂) ;<br>• l’<b>étiquette bleue</b> « Équipement reconnu étanche » avec l’année.'
 };
+/* ---------- Points de contrôle de la mise en service (selon le type d'installation) */
+function checkReq(it) { return it.req === true || (it.req === 'fluide' && S.mes.d.op && S.mes.d.op !== 'mes'); }
+function checkLabel(it) { return it.slot ? it.slot.replace(/ \(.*\)$/, '') + (it.mesure ? ' (' + it.mesure.unit + ')' : '') : it.mesure.label + ' (' + it.mesure.unit + ')'; }
+function checkDone(it) {
+  var d = S.mes.d, na = d.na || {};
+  if (String(na[it.key] || '').trim()) return true;
+  if (it.slot && !S.mes.photos[it.slot].length) return false;
+  if (it.mesure && !isFinite(numOrNaN((d.mesures || {})[it.mesure.key]))) return false;
+  return true;
+}
+function checkBlock(it) {
+  var d = S.mes.d, req = checkReq(it), naOn = (d.na || {}).hasOwnProperty(it.key), done = checkDone(it);
+  var title = it.slot || it.mesure.label, list = it.slot ? S.mes.photos[it.slot] : [];
+  var badge = naOn ? '<span class="badge grey">Non applicable</span>' : req ? '<span class="badge ' + (done ? '' : 'warn') + '">' + (done ? 'OK' : 'Obligatoire') + '</span>' : '<span class="badge grey">Facultatif</span>';
+  var h = '<div class="card" style="gap:10px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>' + esc(title) + '</b>' + badge + '</div>';
+  var hint = PHOTO_HINTS[it.slot] || (it.hint ? esc(it.hint) : '');
+  if (naOn) {
+    return h + field('Motif « non applicable » *', 'mes.d.na.' + it.key, { ph: 'Ex. pas de sonde extérieure sur ce modèle' }) +
+      '<button type="button" class="btn ghost" style="min-height:42px" data-act="naOff" data-arg="' + it.key + '">Finalement, c’est applicable</button></div>';
+  }
+  if (hint) h += '<div class="note">' + hint + '</div>';
+  if (list.length) h += '<div class="thumbs">' + list.map(function (p, i) {
+    return '<div class="thumb"><img alt="' + esc(it.slot) + ' ' + (i + 1) + '" src="' + p.url + '"><button type="button" aria-label="Retirer la photo" data-act="removePhoto" data-arg="' + esc(it.slot) + '|' + i + '">✕</button></div>';
+  }).join('') + '</div>';
+  if (it.slot) h += '<button type="button" class="btn out" style="min-height:46px" data-act="photoMenu" data-arg="photo|' + esc(it.slot) + '">' + ICON.camera + 'Ajouter une photo</button>';
+  if (it.mesure) h += field(it.mesure.label + ' (' + it.mesure.unit + ')' + (req ? ' *' : ''), 'mes.d.mesures.' + it.mesure.key, { mode: 'decimal', ph: it.mesure.unit === 'bar' ? 'Ex. 1,5' : 'Ex. 50' });
+  if (req) h += '<button type="button" class="chip" style="align-self:flex-start" data-act="naOn" data-arg="' + it.key + '">Non applicable</button>';
+  return h + '</div>';
+}
 function photoBlock(slot, req) {
   var list = S.mes.photos[slot];
   return '<div class="card" style="gap:10px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>' + esc(slot) + '</b>' +
@@ -1195,10 +1236,15 @@ V.mes = function () {
   }
 
   if (key === 'photos') {
-    h += '<div class="sec">Photos du rapport</div>' + ctx.photoSlots.map(function (s) { return photoBlock(s, !m.add && ctx.photoRequired.indexOf(s) >= 0); }).join('') +
-      '<div class="sec">Signature *</div><div class="card"><div class="sigwrap"><canvas id="sigCanvas" aria-label="Zone de signature"></canvas>' + (m.sig ? '' : '<span class="sighint">Signe ici avec le doigt</span>') + '</div>' +
+    if (m.add) h += '<div class="sec">Photos (facultatives)</div>' + ctx.photoSlots.map(function (s) { return photoBlock(s, false); }).join('');
+    else {
+      d.na = d.na || {}; d.mesures = d.mesures || {};
+      h += '<div class="sec">Points de contrôle · ' + esc(ctx.familleLabel) + '</div><div class="note">Chaque élément obligatoire : la photo (et la mesure), ou « Non applicable » avec un motif. Tout est repris dans le rapport.</div>' +
+        ctx.checklist.filter(function (it) { return it.req !== 'fluide' || checkReq(it); }).map(checkBlock).join('');
+    }
+    if (d.op !== 'mes') h += '<div class="sec">Signature *</div><div class="card"><div class="sigwrap"><canvas id="sigCanvas" aria-label="Zone de signature"></canvas>' + (m.sig ? '' : '<span class="sighint">Signe ici avec le doigt</span>') + '</div>' +
       '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><span class="note">' + esc(ctx.operateur.nom) + (ctx.operateur.attestation ? ' · attestation ' + esc(ctx.operateur.attestation) : '') + '</span><button type="button" class="chip" data-act="clearSig">Effacer</button></div>' +
-      '<div class="note">' + (d.op === 'mes' ? 'La signature figure sur le rapport d’installation.' : 'La signature est posée sur le CERFA, dans la case « Date et signature » de l’opérateur.') + '</div></div>';
+      '<div class="note">Ta signature est posée sur le CERFA, dans la case « Date et signature » de l’opérateur.</div></div>';
   }
 
   var last = m.step === steps.length - 1;
@@ -1241,7 +1287,7 @@ V.mesDone = function () {
   if (mes && mes.rapport) h += '<a class="btn out" style="text-decoration:none" target="_blank" rel="noopener" href="' + esc(mes.rapport) + '">Rapport d’installation (PDF)</a>';
   h += '<div class="note">Rangés dans le Drive : ARE Fluides › Chantiers › ' + esc(S.cur.id + ' – ' + S.cur.client) + '. ' + (r.cerfa ? 'La ligne est ajoutée au registre des mouvements pour la déclaration annuelle.' : '') + '</div></div>';
   if (r.bouteille) h += '<div class="rows"><div class="row"><span>Bouteille ' + esc(r.bouteille) + '</span><span>nouvelle pesée ' + esc(r.pesee) + ' kg</span></div></div>';
-  h += '<button class="btn" data-act="addManip">Ajouter une manipulation</button><button class="btn out" data-act="backToChantier">Retour à la fiche chantier</button>';
+  h += (isST() ? '' : '<button class="btn" data-act="addManip">Ajouter une manipulation</button>') + '<button class="btn out" data-act="backToChantier">Retour à la fiche chantier</button>';
   return h;
 };
 
@@ -1250,7 +1296,8 @@ V.mesDone = function () {
 Object.assign(A, {
   startMes: function () { if (!S.ctx) return; S.mes = newMesState(false); S.msg = null; go('mes'); offerDraft(); },
   addManip: function () { if (!S.ctx) return; S.mes = newMesState(true); S.msg = null; if (S.screen === 'mesDone') { S.stack = [listScreen()]; S.screen = 'chantier'; } go('mes'); offerDraft(); },
-  resumeDraft: function () { var dr = S.draft; S.draft = null; if (dr && dr.mes) { S.mes = dr.mes; S.mes.saving = null; S.mes.reading = null; S.msg = { text: 'Saisie reprise là où tu t’étais arrêté.' }; } render(); window.scrollTo(0, 0); },
+  resumeDraft: function () { var dr = S.draft; S.draft = null; if (dr && dr.mes) { S.mes = dr.mes;
+    S.ctx.photoSlots.forEach(function (sl) { if (!S.mes.photos[sl]) S.mes.photos[sl] = []; }); S.mes.d.na = S.mes.d.na || {}; S.mes.d.mesures = S.mes.d.mesures || {}; S.mes.saving = null; S.mes.reading = null; S.msg = { text: 'Saisie reprise là où tu t’étais arrêté.' }; } render(); window.scrollTo(0, 0); },
   dropDraft: function () { if (S.mes) draftDel(draftKey(S.cur.id, S.mes.add)); S.draft = null; render(); },
   backToChantier: function () { S.stack = [listScreen()]; S.screen = 'chantier'; S.msg = null; render(); window.scrollTo(0, 0); },
   setOp: function (k) { S.mes.d.op = k; S.msg = null; render(); },
@@ -1284,6 +1331,8 @@ Object.assign(A, {
   removePhoto: function (arg) { var p = arg.split('|'); S.mes.photos[p[0]].splice(+p[1], 1); render(); },
   readPlate: function (a) { var g = /\|gal$/.test(a); S.pendingPlate = a.replace(/\|gal$/, ''); var i = document.getElementById(g ? 'plateGal' : 'plateInput'); if (i) { i.value = ''; i.click(); } },
   clearSig: function () { S.mes.sig = null; render(); },
+  naOn: function (k) { S.mes.d.na = S.mes.d.na || {}; S.mes.d.na[k] = ''; render(); setTimeout(function () { var el = document.querySelector('[data-bind="mes.d.na.' + k + '"]'); if (el) el.focus(); }, 30); },
+  naOff: function (k) { delete S.mes.d.na[k]; render(); },
   mesValidate: function () {
     var m = S.mes, err = '';
     mesSteps().some(function (k) { err = mesCheckStep(k); return !!err; });
@@ -1297,13 +1346,15 @@ Object.assign(A, {
       return call('uploadPhoto', { chantierId: c.id, slot: u.slot, data: u.p.b64 }).then(function (x) { u.p.id = x.id; return up(); });
     };
     var newPhotos = function () { var l = []; S.ctx.photoSlots.forEach(function (s) { m.photos[s].forEach(function (p) { if (p.id && !p.sent) l.push({ slot: s, id: p.id }); }); }); return l; };
-    var sigPdf = m.sig;
-    up().then(function () { return trimSig(m.sig).then(function (t) { sigPdf = t; }); }).then(function () {
+    var sigPdf = d.op !== 'mes' ? m.sig : null;
+    var na = {}; Object.keys(d.na || {}).forEach(function (k) { if (String(d.na[k] || '').trim()) na[k] = d.na[k]; });
+    up().then(function () { return sigPdf ? trimSig(sigPdf).then(function (t) { sigPdf = t; }) : null; }).then(function () {
       m.saving = 'Enregistrement…'; render();
       var data = {
         chantierId: c.id, op: d.op, date: isoToFr(d.date), serieUE: d.serieUE, serieUI: d.serieUI, chargeUsine: d.chargeUsine, vide: d.vide, tenue: d.tenue, remontee: d.remontee, nature: d.nature, natureAutre: d.natureAutre,
         bouteille: d.bouteille, poidsAvant: d.poidsAvant, poidsApres: d.poidsApres, mode: d.mode || 'pesee', quantite: d.quantite, poidsSeule: d.poidsSeule, distributeur: d.distributeur, detecteur: d.detecteur,
-        fuite: d.fuite, fuites: d.fuite === 'oui' ? d.fuites : [], observations: d.observations, photos: newPhotos(), signature: sigPdf, regulId: m.regulId || ''
+        fuite: d.fuite, fuites: d.fuite === 'oui' ? d.fuites : [], observations: d.observations, photos: newPhotos(), signature: sigPdf || '', regulId: m.regulId || '',
+        controle: m.add ? null : { mesures: d.mesures || {}, na: na }
       };
       return call('saveManip', data);
     }).then(function (res) {
@@ -1483,7 +1534,7 @@ function render() {
   if (logged && /^(home|chantiers|profile|admin|bottles|bottle|detecteurs|distributeurs|declaration|machines|registre|reglages)$/.test(scr)) {
     html += '<nav><div class="in"><button class="tab' + (scr === 'home' ? ' on' : '') + '" data-act="home"' + (scr === 'home' ? ' aria-current="page"' : '') + '>' + ICON.home + 'Accueil</button>' +
       '<button class="tab' + (scr === 'chantiers' ? ' on' : '') + '" data-act="goChantiers"' + (scr === 'chantiers' ? ' aria-current="page"' : '') + '>' + ICON.chantiers + 'Chantiers</button>' +
-      '<button class="tab' + (/^bottle/.test(scr) ? ' on' : '') + '" data-act="goBottles"' + (/^bottle/.test(scr) ? ' aria-current="page"' : '') + '>' + ICON.bottleNav + 'Bouteilles</button>' +
+      (isST() ? '' : '<button class="tab' + (/^bottle/.test(scr) ? ' on' : '') + '" data-act="goBottles"' + (/^bottle/.test(scr) ? ' aria-current="page"' : '') + '>' + ICON.bottleNav + 'Bouteilles</button>') +
       '<button class="avatar' + (/^(profile|admin|detecteurs|distributeurs|declaration|machines|registre|reglages)$/.test(scr) ? ' on' : '') + '" aria-label="Mon profil" data-act="goProfile">' + esc(initials(S.user)) + '</button></div></nav>';
   }
   if (S.dialog) html += '<div class="sheetbg" id="dialog" data-act="closeDialog"><div class="sheet" role="alertdialog" aria-label="Confirmation" data-act="noop">' +
@@ -1493,7 +1544,7 @@ function render() {
     '<button type="button" class="btn ghost" data-act="closeDialog">Annuler</button></div></div>';
   if (S.sheet) html += '<div class="sheetbg" id="sheet" data-act="closeSheet"><div class="sheet" role="dialog" aria-label="Ajouter une photo" data-act="noop">' +
     '<button type="button" class="btn" data-act="sheetPick" data-arg="cam">' + ICON.camera + 'Prendre une photo</button>' +
-    '<button type="button" class="btn out" data-act="sheetPick" data-arg="gal">' + ICON.image + (S.sheet.kind === 'att' ? 'Choisir une image ou un PDF' : 'Choisir dans la galerie') + '</button>' +
+    '<button type="button" class="btn out" data-act="sheetPick" data-arg="gal">' + ICON.image + ((S.sheet.kind === 'att' || S.sheet.kind === 'releve' || S.sheet.kind === 'cerfa') ? 'Choisir une image ou un PDF' : 'Choisir dans la galerie') + '</button>' +
     '<button type="button" class="btn ghost" data-act="closeSheet">Annuler</button></div></div>';
   var focused = document.activeElement && document.activeElement.getAttribute('data-bind');
   document.getElementById('app').innerHTML = html;
@@ -1574,7 +1625,7 @@ function adminCard(act, icon, title, sub, subStyle) {
 }
 function attBanner() {
   var u = S.user;
-  if (!u || u.attestationChargee) return '';
+  if (!u || u.attestationChargee || u.role === 'soustraitant') return '';
   return '<button class="msg err" data-act="goProfileEdit" style="border:0;text-align:left;width:100%;cursor:pointer">Ton attestation n’est pas encore chargée. Ajoute-la dans ton profil →</button>';
 }
 function attButtons(target) {
@@ -1591,10 +1642,10 @@ function attStatus(ok, date) {
 V.profile = function () {
   var u = S.user, sm = S.summary || {};
   var h = msgBox() + '<div class="card" style="flex-direction:row;align-items:center;gap:14px"><span class="avatar on" style="display:flex;align-items:center;justify-content:center">' + esc(initials(u)) + '</span>' +
-    '<span><b style="font-size:18px">' + esc(u.prenom + ' ' + u.nom) + '</b><br><span class="note">' + (u.role === 'admin' ? 'Administrateur' : 'Opérateur fluides') + '</span></span></div>' +
+    '<span><b style="font-size:18px">' + esc(u.prenom + ' ' + u.nom) + '</b><br><span class="note">' + esc(roleLabel(u)) + '</span></span></div>' +
     '<div class="rows"><div class="row"><span>E-mail</span><span>' + esc(u.email) + '</span></div>' + (u.email2 ? '<div class="row"><span>E-mail secondaire</span><span>' + esc(u.email2) + '</span></div>' : '') +
-    '<div class="row"><span>N° d’attestation</span><span>' + esc(u.attestation || '—') + '</span></div>' +
-    '<div class="row"><span>Attestation</span><span' + (u.attestationChargee ? '' : ' style="color:var(--warn)"') + '>' + (u.attestationChargee ? 'Chargée' + (u.attestationDate ? ' le ' + esc(u.attestationDate) : '') : 'Non chargée') + '</span></div></div>';
+    (isST() ? '' : '<div class="row"><span>N° d’attestation</span><span>' + esc(u.attestation || '—') + '</span></div>' +
+    '<div class="row"><span>Attestation</span><span' + (u.attestationChargee ? '' : ' style="color:var(--warn)"') + '>' + (u.attestationChargee ? 'Chargée' + (u.attestationDate ? ' le ' + esc(u.attestationDate) : '') : 'Non chargée') + '</span></div>') + '</div>';
   if (isAdmin()) {
     var n = function (x, s, p) { return x === undefined ? '…' : x + ' ' + (x > 1 ? p : s); };
     h += adminCard('goAdmin', ICON.users, 'Gestion des comptes', sm.comptes === undefined ? '…' : n(sm.comptes, 'compte', 'comptes') + ' · admin') +
@@ -1605,10 +1656,10 @@ V.profile = function () {
       adminCard('goRegistre', ICON.registre, 'Registre des mouvements', 'Export d’une période en PDF ou Excel') +
       adminCard('goMachines', ICON.machine, 'Base machines', sm.machinesAVerifier ? sm.machinesAVerifier + ' à vérifier' : 'Modèles et caractéristiques', sm.machinesAVerifier ? 'color:#F4B48A;font-weight:600' : '') +
       adminCard('goReglages', ICON.gear, 'Réglages', 'Envoi au client, e-mails d’alerte');
-  } else h += adminCard('goMachines', ICON.machine, 'Base machines', 'Modèles et caractéristiques');
+  } else if (!isST()) h += adminCard('goMachines', ICON.machine, 'Base machines', 'Modèles et caractéristiques');
   h += '<button class="btn out" data-act="goProfileEdit">Modifier mon profil</button>' +
     '<button class="btn danger" data-act="logout">Se déconnecter</button>' +
-    '<div class="note">' + (isAdmin() ? 'Ton nom et ton numéro d’attestation sont repris sur tes propres CERFA.' : 'Ton nom et ton numéro d’attestation sont repris sur tes CERFA.') + '</div>';
+    '<div class="note">' + (isST() ? 'Ton nom et ton entreprise sont repris sur les rapports de mise en service.' : isAdmin() ? 'Ton nom et ton numéro d’attestation sont repris sur tes propres CERFA.' : 'Ton nom et ton numéro d’attestation sont repris sur tes CERFA.') + '</div>';
   return h;
 };
 
@@ -1930,6 +1981,7 @@ function openPicker(kind, arg, how) {
   if (kind === 'photo') A.pickPhoto(arg + (how === 'gal' ? '|gal' : ''));
   else if (kind === 'plate') A.readPlate(arg + (how === 'gal' ? '|gal' : ''));
   else if (kind === 'att') A.pickAtt((how === 'gal' ? 'file' : 'cam') + '|' + arg);
+  else if (kind === 'releve') { var r = document.getElementById(how === 'gal' ? 'releveInput' : 'releveCam'); if (r) { r.value = ''; r.click(); } }
   else if (kind === 'cerfa') { var i = document.getElementById(how === 'gal' ? 'cerfaFile' : 'cerfaCam'); if (i) { i.value = ''; i.click(); } }
 }
 /* ============================== Livraison 4 ============================== */
@@ -2276,7 +2328,7 @@ function applyReleve(r) {
   else if (f._sugg.length) applyMachine(f, findMachine(f._sugg[0].modele), true);
 }
 document.addEventListener('change', function (e) {
-  if (e.target.id !== 'releveInput') return;
+  if (e.target.id !== 'releveInput' && e.target.id !== 'releveCam') return;
   var file = e.target.files && e.target.files[0];
   if (!file) return;
   S.reading = true; S.msg = null; render();

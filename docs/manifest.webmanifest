@@ -1,7 +1,7 @@
 {
-  "name": "ARE Fluides",
-  "short_name": "ARE Fluides",
-  "description": "Mises en service, CERFA et suivi des bouteilles de fluide – Archenergie Renouvelable",
+  "name": "ARE Mise en service",
+  "short_name": "ARE-MES",
+  "description": "Mises en service, suivi des installations et des fluides – Archenergie Renouvelable",
   "lang": "fr",
   "start_url": "./",
   "scope": "./",
