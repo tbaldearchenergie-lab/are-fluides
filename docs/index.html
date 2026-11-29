@@ -17,8 +17,13 @@
   body{padding-top:env(safe-area-inset-top);box-sizing:border-box}
   iframe{display:block;border:0;width:100%;height:100%;background:#F3F4F8}
   #splash{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:#2C3A6F;color:#D6E68F;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;transition:opacity .3s}
-  #splash img{width:96px;height:96px;border-radius:22px}
-  #splash .t{color:#fff;font-size:20px;font-weight:700}
+  #splash img.p{width:104px;height:104px;border-radius:24px}
+  #splash .t{display:flex;flex-direction:column;align-items:center;line-height:1.1;color:#fff}
+  #splash .t b{font-size:40px;letter-spacing:.06em}
+  #splash .t span{font-size:22px;font-weight:600;color:#D6E68F}
+  #splash .by{position:absolute;bottom:calc(36px + env(safe-area-inset-bottom));display:flex;align-items:center;gap:10px}
+  #splash .by span{color:rgba(255,255,255,.75);font-style:italic;font-size:14px}
+  #splash .by img{height:40px;width:auto}
   #splash .s{font-size:14px;text-align:center;padding:0 24px;line-height:1.45}
   #splash a{color:#fff;font-weight:700}
   .bar{width:28px;height:28px;border:3px solid #46558A;border-top-color:#D6E68F;border-radius:50%;animation:r 1s linear infinite}
@@ -26,7 +31,7 @@
 </style>
 </head>
 <body>
-<div id="splash"><img src="icon-192.png" alt=""><div class="t">ARE Mise en service</div><div class="bar" role="status" aria-label="Chargement"></div><div class="s" id="hint"></div></div>
+<div id="splash"><img class="p" src="icon-192.png" alt=""><div class="t"><b>ARE</b><span>Mise en service</span></div><div class="bar" role="status" aria-label="Chargement"></div><div class="s" id="hint"></div><div class="by"><span>by</span><img src="archenergie.svg" alt="Archenergie Renouvelable"></div></div>
 <script src="config.js"></script>
 <script>
 (function () {
