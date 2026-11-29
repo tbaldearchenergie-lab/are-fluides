@@ -1,6 +1,6 @@
 // Service worker minimal : rend l'appli installable et garde l'écran de démarrage en cache.
 // Les données de l'appli ne sont jamais mises en cache (elles viennent toujours de Google).
-var CACHE = 'are-mes-v4';
+var CACHE = 'are-mes-v5';
 var SHELL = ['./', './index.html', './config.js', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png', './favicon.png', './archenergie.svg'];
 
 self.addEventListener('install', function (e) {
