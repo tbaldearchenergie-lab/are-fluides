@@ -26,6 +26,7 @@ function api(req) {
   try {
     req = req || {}; OP_NAMES_ = null;
     var action = req.action, data = req.data || {};
+    memoStart_(READ_ACTIONS.indexOf(action) >= 0);
     var pub = { status: status_, setup: setup_, login: login_, resume: resume_ };
     if (pub[action]) return ok_(pub[action](data));
     var user = auth_(req.token);
@@ -33,6 +34,12 @@ function api(req) {
       logout: function (d) { CacheService.getScriptCache().remove('s_' + req.token); forgetDevice_(d.remember); return true; },
       me: function () { return user; },
       listChantiers: function (d) { return listChantiers_(d, user); },
+      // Un seul appel pour l'accueil : chantiers + résumé (+ fluides et machines au démarrage)
+      bootstrap: function (d) {
+        var out = { user: user, chantiers: listChantiers_(d, user), summary: profileSummary_(user) };
+        if (d.full) { out.fluides = listFluides_(); try { out.machines = listMachines_(); } catch (e) { out.machines = []; } }
+        return out;
+      },
       getChantier: function (d) { return getChantier_(d.id); },
       saveChantier: function (d) { return saveChantier_(d, user); },
       deleteChantier: function (d) { return deleteChantier_(d, user); },
@@ -91,7 +98,7 @@ function api(req) {
     return ok_(priv[action](data));
   } catch (e) {
     return { ok: false, error: e && e.message ? e.message : String(e) };
-  }
+  } finally { memoEnd_(); }
 }
 
 function ok_(data) { return { ok: true, data: data }; }
@@ -100,14 +107,39 @@ function ok_(data) { return { ok: true, data: data }; }
 
 function ss_() { return SpreadsheetApp.getActiveSpreadsheet(); }
 
+/* ---------- Mémoire de l'appel en cours : chaque lecture du tableur coûte 50 à 150 ms dans Apps Script.
+ *  - tables : un onglet lu une seule fois par appel (seulement pour les appels qui ne font que lire) ;
+ *  - ensured : colonnes déjà vérifiées, gardées 6 h dans le cache du script (plus besoin de relire les en-têtes à chaque appel). */
+var MEMO_ = null;
+var READ_ACTIONS = ['bootstrap', 'me', 'listChantiers', 'getChantier', 'listFluides', 'listMachines', 'mesContext', 'profileSummary', 'listBouteilles', 'bouteille',
+  'listDetecteurs', 'listDistributeurs', 'declaration', 'reglages', 'machinesBase', 'registreApercu', 'alertes', 'cerfaData', 'listOperateurs'];
+function memoStart_(readOnly) {
+  var ens = {};
+  try { ens = JSON.parse(CacheService.getScriptCache().get('ensured_v1') || '{}'); } catch (e) { ens = {}; }
+  MEMO_ = { tables: readOnly ? {} : null, ensured: ens, dirty: false, hdr: {}, sheets: {} };
+}
+function memoEnd_() {
+  if (MEMO_ && MEMO_.dirty) { try { CacheService.getScriptCache().put('ensured_v1', JSON.stringify(MEMO_.ensured), 21600); } catch (e) {} }
+  MEMO_ = null;
+}
+function memoInvalidate_() { if (MEMO_) { if (MEMO_.tables) MEMO_.tables = {}; MEMO_.hdr = {}; } }
+
 function sheet_(name) {
+  if (MEMO_ && MEMO_.sheets[name]) return MEMO_.sheets[name];
   var sh = ss_().getSheetByName(name);
+  if (sh && MEMO_) MEMO_.sheets[name] = sh;
   if (!sh) throw new Error('Onglet introuvable dans le tableur : ' + name);
   return sh;
 }
 
 /** Lit un onglet en objets {entête: valeur}, dates converties en jj/mm/aaaa. */
 function readTable_(name) {
+  if (MEMO_ && MEMO_.tables && MEMO_.tables[name]) { var m = MEMO_.tables[name]; return { sh: m.sh, headers: m.headers.slice(), rows: m.rows.slice() }; }
+  var t = readTableRaw_(name);
+  if (MEMO_ && MEMO_.tables) MEMO_.tables[name] = { sh: t.sh, headers: t.headers.slice(), rows: t.rows.slice() };
+  return t;
+}
+function readTableRaw_(name) {
   var sh = sheet_(name);
   var values = sh.getDataRange().getValues();
   var headers = values.shift().map(function (h) { return String(h).trim(); });
@@ -128,6 +160,7 @@ function readTable_(name) {
 
 /** Écrit un objet dans une ligne (création si row absent). Seules les colonnes connues sont écrites. */
 function writeRow_(t, obj, row) {
+  memoInvalidate_();
   var target = row || (t.sh.getLastRow() + 1);
   var current = row ? t.sh.getRange(row, 1, 1, t.headers.length).getValues()[0] : t.headers.map(function () { return ''; });
   var formulas = row ? t.sh.getRange(row, 1, 1, t.headers.length).getFormulas()[0] : null;
@@ -233,11 +266,16 @@ function normEnt_(s) { return String(s || '').trim().toLowerCase().replace(/\s+/
 
 /** Ajoute une colonne à un onglet si elle n'existe pas encore (mise à niveau du tableur). */
 function ensureColumn_(name, header, fill) {
+  var key = name + '|' + header;
+  if (MEMO_ && MEMO_.ensured[key]) return;
   var sh = sheet_(name);
-  var headers = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
-  if (headers.indexOf(header) >= 0) return;
+  var headers = MEMO_ && MEMO_.hdr[name] ? MEMO_.hdr[name] : sh.getRange(1, 1, 1, Math.max(1, sh.getLastColumn())).getValues()[0].map(String);
+  if (MEMO_) MEMO_.hdr[name] = headers;
+  if (headers.indexOf(header) >= 0) { if (MEMO_) { MEMO_.ensured[key] = 1; MEMO_.dirty = true; } return; }
   var col = headers.length + 1;
   sh.getRange(1, col).setValue(header);
+  headers.push(header);
+  if (MEMO_) { MEMO_.ensured[key] = 1; MEMO_.dirty = true; if (MEMO_.tables) MEMO_.tables = {}; }
   var last = sh.getLastRow();
   if (fill !== undefined && last > 1) {
     var vals = []; for (var i = 2; i <= last; i++) vals.push([fill]);
@@ -529,7 +567,7 @@ function chantierVisible_(c, user) {
   return !!ent && (c.responsable === user.id || normEnt_(opEntreprises_()[c.responsable]) === ent);
 }
 /** Actions ouvertes aux sous-traitants (mise en service sans fluide, rapport, profil). */
-var SOUS_TRAITANT_ACTIONS = ['logout', 'me', 'listChantiers', 'getChantier', 'listFluides', 'listMachines', 'mesContext', 'uploadPhoto', 'readPlate',
+var SOUS_TRAITANT_ACTIONS = ['bootstrap', 'logout', 'me', 'listChantiers', 'getChantier', 'listFluides', 'listMachines', 'mesContext', 'uploadPhoto', 'readPlate',
   'saveManip', 'buildReport', 'updateReport', 'updateMes', 'changePassword', 'profileSummary', 'updateProfile'];
 function checkSousTraitant_(action, data, user) {
   if (user.role !== 'soustraitant') return;
@@ -933,11 +971,13 @@ function checklist_(c) {
 
 /** Crée un onglet s'il manque, sinon ajoute les colonnes qui manquent. */
 function ensureSheet_(name, headers, hidden) {
+  if (MEMO_ && headers.every(function (h) { return MEMO_.ensured[name + '|' + h]; })) { var known = MEMO_.sheets[name] || ss_().getSheetByName(name); if (known) { MEMO_.sheets[name] = known; return known; } }
   var sh = ss_().getSheetByName(name);
   if (!sh) {
     sh = ss_().insertSheet(name);
     sh.getRange(1, 1, 1, headers.length).setValues([headers]);
     if (hidden) sh.hideSheet();
+    if (MEMO_) { headers.forEach(function (h) { MEMO_.ensured[name + '|' + h] = 1; }); MEMO_.dirty = true; MEMO_.sheets[name] = sh; }
     return sh;
   }
   headers.forEach(function (h) { ensureColumn_(name, h); });
